@@ -16,14 +16,14 @@ Future work on a `tcp` connector will enable instances to connect to other insta
 We must first create a handle to the parent overlay using the
 uri stored in our local instance's `parent-uri` attr.
 ```c
-    flux_t parent_h = flux_open(flux_attr_get(h, "parent-uri", NULL), 0);
+flux_t parent_h = flux_open(flux_attr_get(h, "parent-uri", NULL), 0);
 ```
 In order to receive RPC responses and use continuations on the
 parent handle, we must set the handle's reactor to the same one
 used in our program. (see [flux-core issue #1156](https://github.com/flux-framework/flux-core/issues/1156) for more
 information)
 ```c
-    flux_set_reactor(parent_h, flux_get_reactor(h));
+flux_set_reactor(parent_h, flux_get_reactor(h));
 ```
 ### How to retrieve R
 See [rfc issue #110](https://github.com/flux-framework/rfc/issues/110) for more information
@@ -31,17 +31,32 @@ See [rfc issue #110](https://github.com/flux-framework/rfc/issues/110) for more 
 ## Full Example
 
 In this example, we outline an `offload` module and `initial_program` that together can distribute jobs through a hierarchy of nested Flux instances using only pull-communications.
+The design of these codes consists of four major components: hierarchy configuration, hierarchy launch, user job submission, and job distribution.
 Links to the full code:
+- [hierarchy_config.json](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-hierarchy_config-json)
 -   [initial_program.py](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-initial_program-py)
--   [offload.c](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c)
-The design of these codes consists of three major components: hierarchy launch, user job submission, and job distribution.
+- [offload.c](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c)
+
+### Hierarchy configuration
+
+Before we can create a hierarchy and distribute jobs across it, we must first describe the parameters of the hierarchy.  In this section, we present an example hierarchy configuration that makes two specific assumptions. First, it assumes that the hierarchy is defined entirely *a-priori*. Second, it assumes that the number of children is constant across all instances at the same level in the hierarchy (i.e., the branching factor of the hierarchy can only vary across levels, not within the same level).  It is important to note that these are not limitations of Flux, but purely simplifications made in this example.  Flux supports both dynamic hierarchies and well as arbitrary numbers of children at any instance.
+
+At the top-level of the JSON, there are two keys: "num_levels" and "levels".  "num_levels" defines the depth of the hierarchy (including the root instance) and "levels" defines the number of children under each instance (according to the instance's depth) and the resources given to those children.
+``` JSON
+{
+    "levels": [
+        {"cores_per_child": 36, "num_children": 8},
+        {"cores_per_child": 1, "num_children": 36}
+    ],
+    "num_levels": 3
+}
+```
+In this example configuration JSON, there are 288 cores available and three levels in the hierarchy.  The first level consists of (an implicit) single root instance managing all 288 cores.  The second level consists of 8 instances, each managing 36 cores. The third, and final, level consists of 288 (8 * 36) instances, each managing 1 core.
 
 ### Hierarchy Launch
 
 The hierarchy launching is handled entirely by the `initial_program`.
-The `initial_program` starts by reading a hierarchy configuration from
-the filesystem that describes the configuration of the nested Flux
-instances (e.g., how many instances, how many levels of nesting).
+The `initial_program` starts by reading a hierarchy configuration (described in the previous section) from the filesystem.
 - [hierarchy config parsing code](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-initial_program-py-L68)
 
 Based on the hierarchy configuration, the `initial_program` submits
@@ -58,54 +73,53 @@ receives requests for work from its children ([new_job
 callback](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c-L121)).
 
 ### Job Distribution via Pull-Communication
-The `offload` module (at all Flux instances with children)
-registers the service called `offload.need_job` that will
-ultimately be used by its children to request jobs.
-Once a child has launched, its `offload` module connects to
-its parent, enclosing instance's overlay (creating a Flux
-handle).
+In order to distribute jobs via pull-communication, each parent must register a service that child instances can send requests to. To this end, the `offload` module registers a service called `offload.need_job` that is used by its children to request jobs. Before a child can request jobs from its parent, it must first connect into the parent instance's overlay. Once a child has launched, the child's `offload` module connects to the parent instance's overlay (creating a Flux handle).
 -   [link to code snippet, in context](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c-L303)
+``` c
+ctx->parent_h = flux_open(flux_attr_get(ctx->h, "parent-uri", NULL), 0);
+flux_set_reactor(ctx->parent_h, flux_get_reactor(ctx->h));
+```
 
-        ctx->parent_h = flux_open(flux_attr_get(ctx->h, "parent-uri", NULL), FLUX_O_TRACE);
-        flux_set_reactor(ctx->parent_h, flux_get_reactor(ctx->h));
-
-Each child sends a request to "offload.need_job"
-on its parent's overlay (using the newly created Flux
-handle).
+To request jobs from it parent, a child sends a request to "offload.need_job" on its parent's overlay (using the newly created Flux handle).
 -   [link to code snippet, in context](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c-L249)
-
-        flux_rpc_t *rpc = flux_rpc (ctx->parent_h, "offload.need_job", NULL, FLUX_NODEID_ANY, 0);
-        if (flux_rpc_then (rpc, child_recv_work_cb, ctx) < 0) {
-            flux_log (ctx->h, LOG_ERR, "%s: rpc_then", __FUNCTION__);
-            return -1;
-        }
+``` c
+flux_rpc_t *rpc = flux_rpc (ctx->parent_h, "offload.need_job", NULL, FLUX_NODEID_ANY, 0);
+if (flux_rpc_then (rpc, child_recv_work_cb, ctx) < 0) {
+    flux_log (ctx->h, LOG_ERR, "%s: rpc_then", __FUNCTION__);
+    return -1;
+}
+```
 
 Upon receiving a request from its child for work, the parent
 responds to the message with a jobspec. Note how the parent
 is agnostic to the fact that the message came to the child;
 it responds as it would to any request.
 -   [link to code snippet, in context](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c-L111)
-
-        if (flux_respond (h, msg, 0, job_spec_str) < 0) {
-            flux_log (h, LOG_ERR, "%s: flux_respond", __FUNCTION__);
-        }
-
-Upon receiving a repsonse from its parent, the
+     ``` c
+     if (flux_respond (h, msg, 0, job_spec_str) < 0) {
+         flux_log (h, LOG_ERR, "%s: flux_respond", __FUNCTION__);
+     }
+     ```
+Upon receiving a response from its parent, the
 child `offload` module's next action is dictated by the
 instance's position within the nested Flux hierarchy.
--   If the instance has children it can forward the job to,
+-   If the instance has children that it can forward the job to,
     the module queues the job.  Note that the message payload
     is duplicated since the message will be destroyed at the
     return of the callback.
     -   [link to code snippet, in context](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c-L236)
-
-            flux_log (ctx->h, LOG_DEBUG, "%s: internal node received new work, enqueueing ", __FUNCTION__);
-            zlist_append (ctx->job_queue, strdup (job_spec_str));
-            flux_log (ctx->h, LOG_DEBUG, "%s: %zu jobs are now in the job_queue", __FUNCTION__, zlist_size (ctx->job_queue));
+        ``` c
+        flux_log (ctx->h, LOG_DEBUG, "%s: internal node received new work, enqueueing ", __FUNCTION__);
+        zlist_append (ctx->job_queue, strdup (job_spec_str));
+        flux_log (ctx->h, LOG_DEBUG, "%s: %zu jobs are now in the job_queue", __FUNCTION__, zlist_size (ctx->job_queue));
+        ```
 -   If the instance is a leaf in the nested instance hierarchy
-    and has no children, the `offload` module submits the job
-    to the local `sched` module.
+    and thus has no children, the `offload` module submits the job
+    to the local `sched` module for execution.
     -   [link to code snippet, in context](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c-L240)
-
+        ``` c
         flux_log (ctx->h, LOG_DEBUG, "%s: leaf node received new work, submitting ", __FUNCTION__);
         submit_job (ctx->h, job_spec_str);
+        ```
+
+At this point, the job, which was originally submitted to the root instance's `offload` module, has now traversed its way down the hierarchy to a leaf instance, where it is ultimately executed.
