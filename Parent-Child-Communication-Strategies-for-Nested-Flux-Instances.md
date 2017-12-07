@@ -2,10 +2,10 @@
 
 Parent-child communication can occur in two ways: parent-initiated (push) and child-initiated (pull). Flux has full support for pull-communication, and limited support for push-communication. Flux supports pull-communication for all 4 types of messages listed in RFC 3: events, requests, responses, and keepalives. Children can send requests to and receive response from parent-provided services and subscribe to events and keepalives on parent overlays. Flux supports limited push-communication via the guest KVS namespace outlined in RFC 16
 
-Two major limitations exist regarding the communication that can occur between parent and child instances. First, parent instances cannot send requests to or receive responses from child-registered services and cannot subscribe to events or keepalives on child overlays. Second, child instances must be co-located with parent instances (i.e., run on the same node) in order to connect into the parent instance's overlay using the `local` connector.
+Two major limitations exist regarding the communication that can occur between parent and child instances. First, parent instances cannot send requests to or receive responses from child-registered services and cannot subscribe to events or keepalives on child overlays. Second, child instances must be co-located with parent instances (i.e., run on the same node) in order to connect into the parent instance's overlay using the `local` connector. Future work on a `tcp` connector will enable instances to connect to other instances on remote nodes (see [flux-core issue #1281](https://github.com/flux-framework/flux-core/issues/1281) for more information).
+
 ![img](https://i.imgur.com/5FWkOQH.jpg)
 This figure depicts the communication overlays of three nested Flux instances.  Overlapping circles (i.e., at positions 1, 3, 4, and 6) represent Flux broker ranks that are co-located (i.e., running on the same nodes).  In this example, all three ranks of nested instance #1 (orange) can connect to the root instance (blue) overlay.  Only the rank at position 6 in nested instance #2 (green) can connect to the root instance overlay via the `local` connector.  If the ranks at positions 7 & 8 need to communicate with the root instance, they must first send their messages to the rank in nested instance #2 (green) at position 6.  From there, the rank in nested instance #2 (green) can forward the message to the root instance (blue) using its `local` connector.
-Future work on a `tcp` connector will enable instances to connect to other instances on remote nodes (see [flux-core issue #1281](https://github.com/flux-framework/flux-core/issues/1281) for more information)
 
 # Examples
 
@@ -25,8 +25,15 @@ information)
 ```c
 flux_set_reactor(parent_h, flux_get_reactor(h));
 ```
-### How to retrieve R
-See [rfc issue #110](https://github.com/flux-framework/rfc/issues/110) for more information
+
+### Sending an RPC to a parent instance
+The only difference between sending an RPC within an instance and to a parent instance is the handle used.  In this example, the parent's Flux handle is used, which sends the RPC over the parent's overlay.  Note: the parent can respond to a request from a child in the same way it would reply to any other request (i.e., the child's handle is not required).
+```c
+flux_rpc_t *rpc = flux_rpc (parent_h, "<module>.<service>", NULL, FLUX_NODEID_ANY, 0);
+```
+
+### Push-communication
+See [rfc #16](https://github.com/flux-framework/rfc/blob/master/spec_16.adoc) for more information on how to accomplish limited push-communication using the guest KVS namespace.
 
 ## Full Example
 
