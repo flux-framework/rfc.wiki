@@ -1,13 +1,17 @@
+When creating hierarchies of nest Flux instances, it can be advantageous for nested instances (children) to communicating with their enclosing instance (parent).  This page documents the general strategies enabled by Flux for communicating between parents and children.  This page also includes examples of parent-child communication in both isolated code-snippets and a full, real-world example.
+
 # What is generally possible
 
-Parent-child communication can occur in two ways: parent-initiated (push) and child-initiated (pull). Flux has full support for pull-communication, and limited support for push-communication. Flux supports pull-communication for all 4 types of messages listed in RFC 3: events, requests, responses, and keepalives. Children can send requests to and receive response from parent-provided services and subscribe to events and keepalives on parent overlays. Flux supports limited push-communication via the guest KVS namespace outlined in RFC 16
+In general, parent-child communication can occur in two ways: parent-initiated (push) and child-initiated (pull). Specifically, Flux has full support for pull-communication, and limited support for push-communication. Flux supports pull-communication for all 4 types of messages listed in RFC 3: events, requests, responses, and keepalives. Children can send requests to and receive response from parent-provided services and subscribe to events and keepalives on parent overlays. Flux supports limited push-communication via the guest KVS namespace outlined in RFC 16
 
-Two major limitations exist regarding the communication that can occur between parent and child instances. First, parent instances cannot send requests to or receive responses from child-registered services and cannot subscribe to events or keepalives on child overlays. Second, child instances must be co-located with parent instances (i.e., run on the same node) in order to connect into the parent instance's overlay using the `local` connector. Future work on a `tcp` connector will enable instances to connect to other instances on remote nodes (see [flux-core issue #1281](https://github.com/flux-framework/flux-core/issues/1281) for more information).
+Two major limitations currently exist regarding the communication that can occur between parent and child instances. First, parent instances cannot send requests to or receive responses from child-registered services and cannot subscribe to events or keepalives on child overlays (i.e., push-communication). Second, child instances must be co-located with parent instances (i.e., run on the same node) in order to connect into the parent instance's overlay using the `local` connector. Future work on a `tcp` connector will enable instances to connect to other instances on remote nodes (see [flux-core issue #1281](https://github.com/flux-framework/flux-core/issues/1281) for more information).
 
 ![img](https://i.imgur.com/5FWkOQH.jpg)
-This figure depicts the communication overlays of three nested Flux instances.  Overlapping circles (i.e., at positions 1, 3, 4, and 6) represent Flux broker ranks that are co-located (i.e., running on the same nodes).  In this example, all three ranks of nested instance #1 (orange) can connect to the root instance (blue) overlay.  Only the rank at position 6 in nested instance #2 (green) can connect to the root instance overlay via the `local` connector.  If the ranks at positions 7 & 8 need to communicate with the root instance, they must first send their messages to the rank in nested instance #2 (green) at position 6.  From there, the rank in nested instance #2 (green) can forward the message to the root instance (blue) using its `local` connector.
+This figure depicts the communication overlays of three nested Flux instances.  Overlapping circles (i.e., at positions 1, 3, 4, and 6) represent Flux broker ranks that are co-located (i.e., running on the same nodes).  In this example, all three ranks of nested instance #1 (orange) can connect to the root instance (blue) overlay via the `local` connector.  Only the rank at position 6 in nested instance #2 (green) can connect to the root instance overlay via the `local` connector.  If the ranks at positions 7 & 8 need to communicate with the root instance, they must first send their messages to the rank in nested instance #2 (green) at position 6.  From there, the rank at position 6 in nested instance #2 (green) can forward the message to the root instance (blue) at position 6 using its `local` connector.
 
 # Examples
+
+We now present several examples of parent-child communication in Flux, including both isolated examples and a full, real-world example.
 
 ## Isolated Examples
 
@@ -27,7 +31,7 @@ flux_set_reactor(parent_h, flux_get_reactor(h));
 ```
 
 ### Sending an RPC to a parent instance
-The only difference between sending an RPC within an instance and to a parent instance is the handle used.  In this example, the parent's Flux handle is used, which sends the RPC over the parent's overlay.  Note: the parent can respond to a request from a child in the same way it would reply to any other request (i.e., the child's handle is not required).
+The only difference between sending an RPC within an instance and sending an RPC to a parent instance is the handle used.  In this example, the parent's Flux handle is used, which sends the RPC over the parent's overlay.  Note: the parent can respond to a request from a child in the same way it would reply to any other request (i.e., the child's handle is not required).
 ```c
 flux_rpc_t *rpc = flux_rpc (parent_h, "<module>.<service>", NULL, FLUX_NODEID_ANY, 0);
 ```
@@ -37,7 +41,7 @@ See [rfc #16](https://github.com/flux-framework/rfc/blob/master/spec_16.adoc) fo
 
 ## Full Example
 
-In this example, we outline an `offload` module and `initial_program` that together can distribute jobs through a hierarchy of nested Flux instances using only pull-communications.
+In this real-world example, we outline an `offload` module and `initial_program.py` that together can distribute jobs through a hierarchy of nested Flux instances using only pull-communications.
 The design of these codes consists of four major components: hierarchy configuration, hierarchy launch, user job submission, and job distribution.
 Links to the full code:
 - [hierarchy_config.json](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-hierarchy_config-json)
@@ -46,7 +50,7 @@ Links to the full code:
 
 ### Hierarchy configuration
 
-Before we can create a hierarchy and distribute jobs across it, we must first describe the parameters of the hierarchy.  In this section, we present an example hierarchy configuration that makes two specific assumptions. First, it assumes that the hierarchy is defined entirely *a-priori*. Second, it assumes that the number of children is constant across all instances at the same level in the hierarchy (i.e., the branching factor of the hierarchy can only vary across levels, not within the same level).  It is important to note that these are not limitations of Flux, but purely simplifications made in this example.  Flux supports both dynamic hierarchies and well as arbitrary numbers of children at any instance.
+Before we can create a hierarchy and distribute jobs across it, we must first describe the parameters of the hierarchy.  In this section, we present an example hierarchy configuration, written in JSON, that makes two specific assumptions. First, it assumes that the hierarchy is defined entirely *a-priori*. Second, it assumes that the number of children is constant across all instances at the same level in the hierarchy (i.e., the branching factor of the hierarchy can only vary across levels, not within the same level).  It is important to note that these are not limitations of Flux, but purely simplifications made in this example.  Flux supports both dynamic hierarchies as well as arbitrary numbers of children at any instance.
 
 At the top-level of the JSON, there are two keys: "num_levels" and "levels".  "num_levels" defines the depth of the hierarchy (including the root instance) and "levels" defines the number of children under each instance (according to the instance's depth) and the resources given to those children.
 ``` JSON
@@ -62,15 +66,17 @@ In this example configuration JSON, there are 288 cores available and three leve
 
 ### Hierarchy Launch
 
-The hierarchy launching is handled entirely by the `initial_program`.
-The `initial_program` starts by reading a hierarchy configuration (described in the previous section) from the filesystem.
+The hierarchy launching is handled entirely by the `initial_program.py`.
+The `initial_program.py` starts by reading a hierarchy configuration (described in the previous section) from the filesystem.
 - [hierarchy config parsing code](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-initial_program-py-L68)
 
-Based on the hierarchy configuration, the `initial_program` submits
+Based on the hierarchy configuration, the `initial_program.py` submits
 child instances for launch to the local `sched` module (via a
 `job.submit` request on the local Flux handle).
 - [call to job submission function](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-initial_program-py-L347)
 - [call to job submission RPC](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-initial_program-py-L89)
+
+Each of the children is launched with `intial_program.py` as their initial program, allowing the hierarchy creation to continue recursively.
 
 ### User Job Submission
 
