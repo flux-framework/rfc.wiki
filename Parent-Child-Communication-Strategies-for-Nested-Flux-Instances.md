@@ -1,4 +1,4 @@
-When creating hierarchies of nest Flux instances, it can be advantageous for nested instances (children) to communicating with their enclosing instance (parent).  This page documents the general strategies enabled by Flux for communicating between parents and children.  This page also includes examples of parent-child communication in both isolated code-snippets and a full, real-world example.
+When creating hierarchies of nested Flux instances, it can be advantageous for the nested instances (children) to communicate with their enclosing instance (parent).  This page documents the general strategies enabled by Flux for communicating between parents and children.  This page also includes examples of parent-child communication in both isolated code-snippets and a full, real-world example.
 
 # What is generally possible
 
