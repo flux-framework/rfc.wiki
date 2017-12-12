@@ -20,7 +20,7 @@ We now present several examples of parent-child communication in Flux, including
 We must first create a handle to the parent overlay using the
 uri stored in our local instance's `parent-uri` attr.
 ```c
-flux_t parent_h = flux_open(flux_attr_get(h, "parent-uri", NULL), 0);
+flux_t *parent_h = flux_open(flux_attr_get(h, "parent-uri", NULL), 0);
 ```
 In order to receive RPC responses and use continuations on the
 parent handle, we must set the handle's reactor to the same one
@@ -33,7 +33,7 @@ flux_set_reactor(parent_h, flux_get_reactor(h));
 ### Sending an RPC to a parent instance
 The only difference between sending an RPC within an instance and sending an RPC to a parent instance is the handle used.  In this example, the parent's Flux handle is used, which sends the RPC over the parent's overlay.  Note: the parent can respond to a request from a child in the same way it would reply to any other request (i.e., the child's handle is not required).
 ```c
-flux_rpc_t *rpc = flux_rpc (parent_h, "<module>.<service>", NULL, FLUX_NODEID_ANY, 0);
+flux_future_t *f = flux_rpc (parent_h, "<service>.<method>", NULL, FLUX_NODEID_ANY, 0);
 ```
 
 ### Push-communication
@@ -96,9 +96,9 @@ flux_set_reactor(ctx->parent_h, flux_get_reactor(ctx->h));
 To request jobs from it parent, a child sends a request to "offload.need_job" on its parent's overlay (using the newly created Flux handle).
 -   [link to code snippet, in context](https://gist.github.com/SteVwonder/a01ebf54fee1be74ecc9520465838c98#file-offload-c-L249)
 ``` c
-flux_rpc_t *rpc = flux_rpc (ctx->parent_h, "offload.need_job", NULL, FLUX_NODEID_ANY, 0);
-if (flux_rpc_then (rpc, child_recv_work_cb, ctx) < 0) {
-    flux_log (ctx->h, LOG_ERR, "%s: rpc_then", __FUNCTION__);
+flux_future_t *f = flux_rpc (ctx->parent_h, "offload.need_job", NULL, FLUX_NODEID_ANY, 0);
+if (flux_future_then (f, child_recv_work_cb, ctx) < 0) {
+    flux_log (ctx->h, LOG_ERR, "%s: flux_future_then", __FUNCTION__);
     return -1;
 }
 ```
